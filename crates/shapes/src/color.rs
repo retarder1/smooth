@@ -137,6 +137,8 @@ pub struct Palette {
     pub on_accent: Color,
     /// Glass tint, top and bottom.
     pub tint: (Color, Color),
+    /// How much can be seen through the glass, 0–1.
+    pub clear: f32,
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
     pub rim: Color,
@@ -167,6 +169,7 @@ impl Palette {
                 accent,
                 on_accent,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
+                clear: 0.0,
                 solid: Color::from_hsl(h, 0.10, 0.09),
                 rim: Color::WHITE.alpha(0.16),
                 good: rgb(0x4ade80),
@@ -195,6 +198,7 @@ impl Palette {
                 accent,
                 on_accent: Color::WHITE,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                clear: 0.0,
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: Color::WHITE.alpha(0.7),
                 good: rgb(0x16a34a),
@@ -203,11 +207,36 @@ impl Palette {
             }
         }
     }
+    /// The same with glass that lets more through. A trace of colour stays, or nothing would hold the text.
+    pub fn clearer(mut self, clear: f32) -> Self {
+        self.clear = clear.clamp(0.0, 1.0);
+        let left = 1.0 - 0.9 * self.clear;
+        self.tint = (self.tint.0.alpha(self.tint.0.a * left), self.tint.1.alpha(self.tint.1.a * left));
+        self
+    }
+    /// How much of what lies under the colour is there. Blur goes only once the colour is mostly gone: until then
+    /// it keeps text readable. A picture or a plain colour has to go from the start, or nothing would change.
+    pub fn body(&self, blurred: bool) -> f32 {
+        let left = 1.0 - self.clear;
+        if blurred {
+            (left / 0.6).min(1.0)
+        } else {
+            left
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_clears_up() {
+        let p = |clear| Palette::new(true, rgb(0x336699), 0.62).clearer(clear);
+        let seen = |x: f32| (p(x).tint.0.a * 100.0).round();
+        assert_eq!((seen(0.0), seen(0.5), seen(1.0), seen(7.0)), (62.0, 34.0, 6.0, 6.0));
+        assert_eq!((p(0.0).body(true), p(0.4).body(true), p(1.0).body(true)), (1.0, 1.0, 0.0));
+        assert_eq!((p(0.0).body(false), p(0.5).body(false), p(1.0).body(false)), (1.0, 0.5, 0.0));
+    }
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {

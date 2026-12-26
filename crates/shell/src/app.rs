@@ -1127,7 +1127,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::new(dark, accent, cfg.look.tint).clearer(cfg.look.clear);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
