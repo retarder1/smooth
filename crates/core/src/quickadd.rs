@@ -1,4 +1,4 @@
-//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time.
+//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" / "Zahnarzt morgen 15 Uhr" → a title, a day and maybe a time.
 use crate::date::Date;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,13 +10,13 @@ pub struct Entry {
 }
 
 const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
+    &["monday", "mon", "poniedziałek", "poniedzialek", "pon", "montag"],
+    &["tuesday", "tue", "wtorek", "wt", "dienstag"],
+    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr", "mittwoch"],
+    &["thursday", "thu", "czwartek", "czw", "donnerstag"],
+    &["friday", "fri", "piątek", "piatek", "pt", "freitag"],
+    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob", "samstag", "sonnabend"],
+    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd", "sonntag"],
 ];
 
 fn time(tok: &str) -> Option<i64> {
@@ -62,6 +62,15 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
                     continue;
                 }
             }
+            // "15 Uhr", "15:30 Uhr"
+            if toks.get(i).is_some_and(|t| t.trim_matches([',', ';']).eq_ignore_ascii_case("uhr")) {
+                if let Some(m) = time(&low).or_else(|| time(&format!("{low}:00"))) {
+                    minutes = Some(m);
+                    i += 1;
+                    drop_joiner(&mut words);
+                    continue;
+                }
+            }
             if let Some(m) = time(&low) {
                 minutes = Some(m);
                 drop_joiner(&mut words);
@@ -70,9 +79,9 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         }
         if day == today {
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
-                "pojutrze" => Some(today.add(2)),
+                "today" | "dzisiaj" | "dziś" | "dzis" | "heute" => Some(today),
+                "tomorrow" | "jutro" | "morgen" => Some(today.add(1)),
+                "pojutrze" | "übermorgen" | "uebermorgen" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -91,7 +100,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
-    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())) {
+    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "um", "am", "@"].contains(&w.to_lowercase().as_str())) {
         words.pop();
     }
 }
@@ -113,9 +122,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "godz" | "g" | "std" | "stunde" | "stunden" => 3600,
+            "m" | "min" | "mins" | "minutes" | "minut" | "minute" | "minuten" => 60,
+            "s" | "sec" | "secs" | "sek" | "sekunde" | "sekunden" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -134,7 +143,7 @@ pub fn duration(text: &str) -> Option<i64> {
             }
             num.push(c);
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
-            // "1.5h", or "2,5 min" the way it is written in Polish.
+            // "1.5h", or "2,5 min" the way it is written in Polish and German.
             num.push(c);
         } else if c.is_alphabetic() {
             unit.push(c);
@@ -157,6 +166,10 @@ mod tests {
         assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
         assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
+        assert_eq!(p("Zahnarzt morgen um 15:30"), Some(("Zahnarzt".into(), t.add(1), Some(930))));
+        assert_eq!(p("Mittagessen am Donnerstag 13 Uhr"), Some(("Mittagessen".into(), t.add(7), Some(780))));
+        assert_eq!(p("Müll übermorgen, um 7:15 Uhr"), Some(("Müll".into(), t.add(2), Some(435))));
+        assert_eq!(p("Neue Uhr kaufen"), Some(("Neue Uhr kaufen".into(), t, None)));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
@@ -176,6 +189,7 @@ mod tests {
             ("99999999999999999999h", 0),
             ("1.5h", 5400),
             ("2,5 min", 150),
+            ("1 Std. 30 Minuten", 5400),
             ("0.5 h 10m", 2400),
             ("1..5h", 0),
             ("1.5", 0),
