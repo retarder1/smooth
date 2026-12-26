@@ -130,6 +130,8 @@ pub enum Slot {
 
 pub struct Overlay {
     pub m: Monitor,
+    /// No bar is wanted on this screen. It is there for what opens where the pointer is, such as Alt+Tab.
+    pub bare: bool,
     pub scale: f32,
     pub ctx: Ctx,
     pub show: isize,
@@ -175,14 +177,14 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
+    pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, bare: bool) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        Self::inside(gfx, st, m, bare, show, input).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, bare: bool, show: isize, input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -198,6 +200,7 @@ impl Overlay {
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
+            bare,
             scale,
             show,
             input,
@@ -225,13 +228,13 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
-            side: Side::Here,
+            side: if bare { Side::Gone } else { Side::Here },
             alone: false,
             unseen: false,
-            kept_off: false,
+            kept_off: bare,
             hide_at: None,
         };
-        win::visible(show, true);
+        win::visible(show, !bare);
         win::visible(input, true);
         Ok(o)
     }
@@ -272,7 +275,7 @@ impl Overlay {
 
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
-        if !on {
+        if !on || self.bare {
             self.strip = None;
             return;
         }
@@ -297,7 +300,7 @@ impl Overlay {
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        let mut places = if self.bare { vec![] } else { layout::islands(st, &sh, &mut self.ctx, grown) };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));

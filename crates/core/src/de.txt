@@ -517,3 +517,5 @@ day = Tag
 days = Tage
 account with limits = Konto mit Limits
 accounts with limits = Konten mit Limits
+Alt+Tab per screen = Alt+Tab pro Bildschirm
+Only the windows of the screen the pointer is on = Nur Fenster des Bildschirms, auf dem der Mauszeiger ist

@@ -202,6 +202,8 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    /// The screen it was called on.
+    pub switch_on: isize,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -299,6 +301,7 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            switch_on: 0,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -574,7 +577,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !s.bare && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1120,20 +1123,20 @@ impl App {
         jobs::wallpaper(&self.link, main, v);
     }
 
-    fn monitors(&self) -> Vec<util::Monitor> {
-        let all = util::monitors();
+    /// The screens to be on, and whether they go without a bar.
+    fn monitors(&self) -> Vec<(util::Monitor, bool)> {
+        let all = util::monitors().into_iter().enumerate();
         match self.run.screens {
-            0 if self.st.cfg.bar.all_screens => all,
-            0 => all.into_iter().take(1).collect(),
-            bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
+            0 => all.map(|(n, m)| (m, n > 0 && !self.st.cfg.bar.all_screens)).collect(),
+            bits => all.filter(|(n, _)| bits >> n & 1 == 1).map(|(_, m)| (m, false)).collect(),
         }
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
-        for m in self.monitors() {
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
+        for (m, bare) in self.monitors() {
+            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, bare)?);
         }
-        for s in &self.screens {
+        for s in self.screens.iter().filter(|s| !s.bare) {
             crate::drop::accept(s.input);
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
@@ -1150,7 +1153,7 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|((m, bare), s)| *m == s.m && *bare == s.bare)
         };
         if same {
             if self.gfx.recover() {
@@ -1309,7 +1312,7 @@ impl App {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
-        for s in &self.screens {
+        for s in self.screens.iter().filter(|s| !s.bare) {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
             if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
@@ -1355,7 +1358,8 @@ impl App {
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = self.covered.contains(&id);
+            let bare = self.screens[n].bare;
+            let full = bare || self.covered.contains(&id);
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
@@ -1377,7 +1381,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: !bare && (pointed || shot || self.news(full)),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1451,13 +1455,22 @@ impl App {
     }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
-        let (x, y) = util::cursor();
-        let m = util::monitor_at(x, y);
-        if self.screens.iter().any(|s| s.m.id == m) {
+        let m = self.pointed();
+        if self.has_bar(m) {
             m
-        } else {
+        } else if self.has_bar(self.st.monitor) {
             self.st.monitor
+        } else {
+            self.st.main
         }
+    }
+    /// The screen the pointer is on, with or without a bar.
+    pub fn pointed(&self) -> isize {
+        let (x, y) = self.pointer();
+        util::monitor_at(x, y)
+    }
+    fn has_bar(&self, monitor: isize) -> bool {
+        self.screen(monitor).is_some_and(|s| !s.bare)
     }
     pub fn screen(&self, id: isize) -> Option<&Overlay> {
         self.screens.iter().find(|s| s.m.id == id)
@@ -1469,10 +1482,9 @@ impl App {
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
-        let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
-            Some(p) => p.monitor,
-            None => self.here(),
-        });
+        // One without a bar shows only what belongs to none.
+        let fits = |m: &isize| self.has_bar(*m) || what == What::Switcher && self.screen(*m).is_some();
+        let monitor = monitor.or(self.shown.panel.as_ref().map(|p| p.monitor)).filter(fits).unwrap_or_else(|| self.here());
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,

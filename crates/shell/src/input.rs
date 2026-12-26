@@ -85,7 +85,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].side == Side::Here || self.screens[n].bare || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
@@ -999,14 +999,16 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_on = self.pointed();
+                    let own = self.st.cfg.general.alt_tab_own.then_some(self.switch_on);
+                    (self.switch_all, self.st.selected) = to_switch(&self.st.wins, own, wins::foreground(), back);
                     self.st.switch = self.switch_all.clone();
-                    self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
+                } else {
+                    self.choose(if back { -1 } else { 1 });
                 }
-                self.choose(if back { -1 } else { 1 });
             }
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
@@ -1027,7 +1029,7 @@ impl App {
     }
     pub fn open_switcher(&mut self) {
         if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
-            self.open(What::Switcher, Some(self.here()), None);
+            self.open(What::Switcher, Some(self.switch_on), None);
         }
     }
     pub fn end_switch(&mut self) {
@@ -1175,6 +1177,22 @@ impl App {
     }
 }
 
+/// The windows Alt+Tab offers, front to back, and which of them is chosen first. `own`: only those of this screen,
+/// unless it has none.
+fn to_switch(wins: &[wins::Win], own: Option<isize>, front: isize, back: bool) -> (Vec<isize>, usize) {
+    let of = |m: isize| wins.iter().filter(|w| w.monitor == m).map(|w| w.hwnd).collect::<Vec<_>>();
+    let all = || wins.iter().map(|w| w.hwnd).collect::<Vec<_>>();
+    let mine = own.map(of).filter(|v| !v.is_empty());
+    // Coming from another screen, the first window of this one is already a different one.
+    let elsewhere = mine.as_ref().is_some_and(|v| v[0] != front);
+    let v = mine.unwrap_or_else(all);
+    let first = match v.len() {
+        0 => 0,
+        n if back => n - 1,
+        n => usize::from(!elsewhere) % n,
+    };
+    (v, first)
+}
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
@@ -1200,6 +1218,19 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter()), None);
         let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
+    }
+
+    #[test]
+    fn alt_tab_starts_at_the_window_before_this_one() {
+        let win = |hwnd, monitor| wins::Win { hwnd, title: "x".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor };
+        let all = [win(10, 1), win(20, 2), win(11, 1), win(21, 2)];
+        assert_eq!(to_switch(&all, None, 10, false), (vec![10, 20, 11, 21], 1));
+        assert_eq!(to_switch(&all, None, 10, true).1, 3);
+        assert_eq!(to_switch(&all, Some(1), 10, false), (vec![10, 11], 1));
+        assert_eq!(to_switch(&all, Some(2), 10, false), (vec![20, 21], 0), "the keyboard is on another screen");
+        assert_eq!(to_switch(&all, Some(3), 10, false).0.len(), 4, "nothing there: everything");
+        assert_eq!(to_switch(&all[..1], None, 10, false), (vec![10], 0));
+        assert_eq!(to_switch(&[], Some(1), 0, false), (vec![], 0));
     }
 
     #[test]
