@@ -42,7 +42,8 @@ impl Carrier {
     }
     /// Come from there to where it belongs. If it has not quite left yet, it just turns around.
     pub fn enter(&self, from: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
-        let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
+        let hidden = self.away();
+        self.gone.set(None);
         let start = |v| hidden.then_some(v);
         let after = if hidden { after } else { Duration::ZERO };
         go(&self.visual, h!("Offset.X"), start(from.x), 0.0, on, after)?;
@@ -64,32 +65,50 @@ impl Carrier {
             return self.leave(to, None, after, time);
         }
         self.gone.set(Some(Instant::now() + after + time));
-        self.through(h!("Offset.X"), &[(1.0, to.x)], after, time)?;
-        self.through(h!("Offset.Y"), &[(1.0, to.y)], after, time)?;
-        self.through(h!("Scale.X"), &[(1.0, to.scale)], after, time)?;
-        self.through(h!("Scale.Y"), &[(1.0, to.scale)], after, time)?;
+        self.through(h!("Offset.X"), &[(1.0, to.x, Pace::Pulled)], after, time)?;
+        self.through(h!("Offset.Y"), &[(1.0, to.y, Pace::Pulled)], after, time)?;
+        self.through(h!("Scale.X"), &[(1.0, to.scale, Pace::Pulled)], after, time)?;
+        self.through(h!("Scale.Y"), &[(1.0, to.scale, Pace::Pulled)], after, time)?;
         fade(&self.visual, None, 0.0, time.mul_f32(0.3), after + time.mul_f32(0.7))
     }
-    /// Swell a little, rise against the way to go, and then drop there.
+    /// Swing up a little, and then fall there. What falls is still to be seen at the edge.
     pub fn plunge(&self, to: Away, after: Duration, time: Duration) -> Result<()> {
         if time.is_zero() {
             return self.leave(to, None, after, time);
         }
         self.gone.set(Some(Instant::now() + after + time));
-        self.through(h!("Offset.X"), &[(1.0, to.x)], after, time)?;
-        self.through(h!("Offset.Y"), &[(0.4, to.y * -0.07), (1.0, to.y)], after, time)?;
-        self.through(h!("Scale.X"), &[(0.4, 1.09), (1.0, to.scale)], after, time)?;
-        self.through(h!("Scale.Y"), &[(0.4, 1.09), (1.0, to.scale)], after, time)?;
-        fade(&self.visual, None, 0.0, time.mul_f32(0.3), after + time.mul_f32(0.7))
+        self.through(h!("Offset.X"), &[(1.0, to.x, Pace::Pulled)], after, time)?;
+        self.through(h!("Offset.Y"), &[(0.3, to.y * -0.08, Pace::Soft), (1.0, to.y, Pace::Pulled)], after, time)?;
+        for side in [h!("Scale.X"), h!("Scale.Y")] {
+            self.through(side, &[(0.3, 1.04, Pace::Soft), (1.0, to.scale, Pace::Pulled)], after, time)?;
+        }
+        fade(&self.visual, None, 0.0, time.mul_f32(0.1), after + time.mul_f32(0.9))
     }
-    /// From where it is through these values. The last stretch gets faster and faster.
-    fn through(&self, name: &HSTRING, keys: &[(f32, f32)], after: Duration, time: Duration) -> Result<()> {
+    /// Come up from there, a little too far, and settle.
+    pub fn rise(&self, from: Away, time: Duration) -> Result<()> {
+        self.gone.set(None);
+        self.through(h!("Offset.X"), &[(0.0, from.x, Pace::Soft), (1.0, 0.0, Pace::Slowing)], Duration::ZERO, time)?;
+        self.through(h!("Offset.Y"), &[(0.0, from.y, Pace::Soft), (0.7, from.y * -0.08, Pace::Slowing), (1.0, 0.0, Pace::Soft)], Duration::ZERO, time)?;
+        for side in [h!("Scale.X"), h!("Scale.Y")] {
+            self.through(side, &[(0.0, from.scale, Pace::Soft), (0.7, 1.04, Pace::Slowing), (1.0, 1.0, Pace::Soft)], Duration::ZERO, time)?;
+        }
+        fade(&self.visual, Some(0.0), 1.0, time.mul_f32(0.1), Duration::ZERO)
+    }
+    /// Out of sight, and not on the way there any more?
+    pub fn away(&self) -> bool {
+        self.gone.get().is_some_and(|t| Instant::now() >= t)
+    }
+    /// From where it is through these values: when, what, and how it gets there.
+    fn through(&self, name: &HSTRING, keys: &[(f32, f32, Pace)], after: Duration, time: Duration) -> Result<()> {
         let c = self.visual.Compositor()?;
-        let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.3, Y: 0.0 }, Vector2 { X: 0.4, Y: 1.0 })?;
-        let pulled = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.9, Y: 0.5 })?;
         let a = c.CreateScalarKeyFrameAnimation()?;
-        for (t, v) in keys {
-            a.InsertKeyFrameWithEasingFunction(*t, *v, if *t < 1.0 { &soft } else { &pulled })?;
+        for (t, v, pace) in keys {
+            let (p, q) = match pace {
+                Pace::Soft => ((0.3, 0.0), (0.4, 1.0)),
+                Pace::Pulled => ((0.55, 0.0), (0.9, 0.5)),
+                Pace::Slowing => ((0.15, 0.6), (0.4, 1.0)),
+            };
+            a.InsertKeyFrameWithEasingFunction(*t, *v, &c.CreateCubicBezierEasingFunction(Vector2 { X: p.0, Y: p.1 }, Vector2 { X: q.0, Y: q.1 })?)?;
         }
         a.SetDuration(span(time))?;
         if !after.is_zero() {
@@ -98,6 +117,15 @@ impl Carrier {
         }
         self.visual.StartAnimation(name, &a)
     }
+}
+/// How something gets from one value to the next.
+#[derive(Clone, Copy)]
+enum Pace {
+    Soft,
+    /// Faster and faster.
+    Pulled,
+    /// Fast at first.
+    Slowing,
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
@@ -280,6 +308,9 @@ impl Touch {
         visual.SetBrush(&light(c, col)?)?;
         visual.SetOpacity(0.0)?;
         Ok(Touch { visual, size })
+    }
+    pub fn colour(&self, col: Color) -> Result<()> {
+        self.visual.SetBrush(&light(&self.visual.Compositor()?, col)?)
     }
     /// Light up around a point and go out again.
     pub fn at(&self, x: f32, y: f32, time: Duration) -> Result<()> {

@@ -170,7 +170,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
-- The islands leave through the pill: it draws them in, the closest first, swells a little and drops over the edge. Coming back is the reverse.
+- The islands leave through the pill: it draws them in, the closest first, contracts to a ball meanwhile and falls over the edge as a drop.
+  Coming back is the reverse. The tip of the drop is always behind. Its outline is a path that the compositor blends (`compose/drop.rs`).
   A window counts as in the way only where the islands are, not beside them.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.

@@ -6,9 +6,11 @@ use crate::surface::{px, tinted, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::Later;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_core::color::Color;
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -192,8 +194,7 @@ impl Overlay {
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
-        let glow = st.pal.accent;
-        let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), Self::glow(st))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
@@ -238,6 +239,10 @@ impl Overlay {
         win::visible(input, true);
         Ok(o)
     }
+    /// What lights up where the pointer touches the edge.
+    fn glow(st: &State) -> Color {
+        st.pal.accent.alpha(0.55)
+    }
     fn shadow(st: &State) -> f32 {
         if st.pal.dark {
             1.0
@@ -265,6 +270,7 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.touch.colour(Self::glow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -664,7 +670,7 @@ impl Overlay {
     }
 
     /// Send islands away (`false`) or bring them back (`true`). The pill draws the others in and drops over the edge
-    /// with them; on the way back it comes up first and lets them out. Returns how long the last one is on its way.
+    /// with them; on the way back it comes up first, opens and lets them out. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
@@ -679,13 +685,16 @@ impl Overlay {
         }
         // Between the pill and an island: what is closest is drawn in first, and let out first.
         let far = |r: Rect| pill.map_or(0.0, |p| (r.x - p.right()).max(p.x - r.right()).max(0.0));
-        let rises = list.iter().any(|l| l.0 == Island::Pill && l.3);
+        // It comes up as a drop and opens on arrival, unless it is still on its way out or opens as a panel at once.
+        let drop = |s: &Surface| !motion.reduced && matches!(s.what, What::Island(_));
+        let rises = list.iter().any(|(i, s, c, on)| *i == Island::Pill && *on && c.away() && drop(s));
+        let lead = if rises { motion.plunge() } else { Duration::ZERO };
         let mut inside = Duration::ZERO;
         for (i, s, c, on) in list.iter().filter(|l| l.0 != Island::Pill) {
             let there = Away { x: (mid - s.rect.cx()) * self.scale, y: 0.0, scale: 0.2 };
             let wave = motion.wave(far(s.rect) * 0.6);
             let _ = if *on {
-                let after = if rises { motion.popover() + wave } else { wave };
+                let after = lead + wave;
                 if *i == Island::Apps {
                     let _ = s.page.emerge(&cx, mid - s.rect.x, after);
                 }
@@ -696,15 +705,29 @@ impl Overlay {
             };
         }
         let mut longest = inside;
-        for (_, _, c, on) in list.iter().filter(|l| l.0 == Island::Pill) {
-            let there = Away { x: 0.0, y: dy, scale: 0.6 };
-            let _ = if *on {
+        let (now, tip_up) = (Instant::now(), st.cfg.bar.edge == Edge::Bottom);
+        let ball = (views::bar::PILL_H * self.scale).round();
+        for (_, s, c, on) in list.iter().filter(|l| l.0 == Island::Pill) {
+            // The tip is always behind, and as a drop it is a little larger than as a ball.
+            let there = Away { x: 0.0, y: dy, scale: if drop(s) { 1.3 } else { 0.6 } };
+            let time = motion.plunge();
+            let _ = if *on && rises {
+                let _ = s.glass.gather(ball, None, Duration::ZERO);
+                let _ = s.glass.drip(!tip_up, &[(0.0, 1.0), (0.4, 1.0), (0.85, 0.0)], time);
+                s.glass.plan(now + time, Later::Open { on: motion.panel(), time: motion.content_in() });
+                c.rise(there, time)
+            } else if *on {
+                let _ = s.glass.open(motion.panel(), motion.content_in());
                 c.enter(there, motion.emerge(0.5), Duration::ZERO, motion.content_out())
             } else {
-                // It swells while the last ones arrive.
-                let after = inside.mul_f32(0.8);
-                longest = longest.max(after + motion.plunge());
-                c.plunge(there, after, motion.plunge())
+                // It is a ball by the time the last ones arrive.
+                let after = if drop(s) { inside.mul_f32(0.9).max(motion.gathered()) } else { inside.mul_f32(0.8) };
+                if drop(s) {
+                    let _ = s.glass.gather(ball, motion.gather(), motion.popover());
+                    s.glass.plan(now + after, Later::Drip { tip_up, time });
+                }
+                longest = longest.max(after + time);
+                c.plunge(there, after, time)
             };
         }
         longest

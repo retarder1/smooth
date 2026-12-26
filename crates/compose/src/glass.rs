@@ -94,6 +94,8 @@ pub struct Glass {
     tint: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
+    /// The usual outline, for the clip and for the rim.
+    outline: (CompositionRoundedRectangleGeometry, CompositionRoundedRectangleGeometry),
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -106,6 +108,18 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Gathered into a ball of this size, and what it opens to afterwards.
+    ball: Cell<Option<(f32, Shape)>>,
+    later: Cell<Option<(Instant, Later)>>,
+}
+
+/// What a ball does next.
+#[derive(Clone, Copy, Debug)]
+pub enum Later {
+    /// It leaves as a drop, for this long. The tip is on the side it comes from.
+    Drip { tip_up: bool, time: Duration },
+    /// It becomes what it was, or what it was sent to in the meantime, and shows what is in it.
+    Open { on: Option<Spring>, time: Duration },
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -172,6 +186,7 @@ impl Glass {
             tint,
             shadow,
             rim,
+            outline: (geo, line),
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
@@ -181,6 +196,8 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            ball: Cell::new(None),
+            later: Cell::new(None),
         })
     }
 
@@ -315,8 +332,16 @@ impl Glass {
         self.move_to(shape, None)
     }
 
-    /// Head for a shape. `None` jumps there.
+    /// Head for a shape. `None` jumps there. A ball only goes to its place and opens to the shape later.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        let s = match self.ball.get() {
+            Some((d, _)) => {
+                self.ball.set(Some((d, s)));
+                let (ax, ay) = self.anchor.get();
+                Shape { rect: rect(s.rect.x + (s.rect.w - d) * ax, s.rect.y + (s.rect.h - d) * ay, d, d), radius: d / 2.0 }
+            }
+            None => s,
+        };
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
@@ -327,6 +352,44 @@ impl Glass {
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
         Ok(())
+    }
+    /// Contract to a ball of size `d` at the resting point. What is in it fades.
+    pub fn gather(&self, d: f32, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.later.set(None);
+        let rest = self.ball.get().map_or_else(|| self.target(), |b| b.1);
+        self.cut(None)?;
+        self.ball.set(Some((d, rest)));
+        self.move_to(rest, on)?;
+        fade(&self.content, None, 0.0, time, Duration::ZERO)?;
+        fade(&self.above, None, 0.0, time, Duration::ZERO)
+    }
+    /// A ball turns into a drop, or back. `forms` as for `drop::geometry`.
+    pub fn drip(&self, tip_up: bool, forms: &[(f32, f32)], time: Duration) -> Result<()> {
+        let Some((d, _)) = self.ball.get() else { return Ok(()) };
+        let geo = crate::drop::geometry(&self.gfx.compositor, d, -d * self.anchor.get().1, tip_up, forms, time)?;
+        geo.StartAnimation(h!("Offset"), &self.expr(h!("Vector2(g.px, g.py)"))?)?;
+        self.cut(Some(&geo.cast()?))
+    }
+    /// Do that at that time. Whatever was planned before is off.
+    pub fn plan(&self, at: Instant, what: Later) {
+        self.later.set(Some((at, what)));
+    }
+    /// Be ordinary glass again.
+    pub fn open(&self, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.later.set(None);
+        let Some((_, s)) = self.ball.take() else { return Ok(()) };
+        self.cut(None)?;
+        self.move_to(s, on)?;
+        fade(&self.content, None, 1.0, time, Duration::ZERO)?;
+        fade(&self.above, None, 1.0, time, Duration::ZERO)
+    }
+    /// Give the glass another outline, or its own. The shadow only suits its own.
+    fn cut(&self, to: Option<&CompositionGeometry>) -> Result<()> {
+        let own: (CompositionGeometry, CompositionGeometry) = (self.outline.0.cast()?, self.outline.1.cast()?);
+        let (clip, line) = to.map_or((&own.0, &own.1), |g| (g, g));
+        self.content.Parent()?.SetClip(&self.gfx.compositor.CreateGeometricClipWithGeometry(clip)?)?;
+        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetGeometry(line)?;
+        self.shadow.SetIsVisible(to.is_none())
     }
     /// Where it is on screen right now.
     pub fn shape(&self, now: Instant) -> Shape {
@@ -407,12 +470,21 @@ impl Glass {
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()
     }
-    /// Finish a `pop_out`. Returns when to call again.
+    /// Finish a `pop_out`, and do what is planned. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
-        match self.fade_until.get() {
-            Some(t) if now >= t => self.hide().map(|_| None),
-            other => Ok(other),
+        if let Some((_, what)) = self.later.get().filter(|l| now >= l.0) {
+            self.later.set(None);
+            // Without its outline it is a ball all the way, which will do.
+            let _ = match what {
+                Later::Drip { tip_up, time } => self.drip(tip_up, &[(0.0, 0.0), (0.2, 0.0), (0.7, 1.0)], time),
+                Later::Open { on, time } => self.open(on, time),
+            };
         }
+        let next = match self.fade_until.get() {
+            Some(t) if now >= t => self.hide().map(|_| None)?,
+            other => other,
+        };
+        Ok(next.into_iter().chain(self.later.get().map(|l| l.0)).min())
     }
 }
 

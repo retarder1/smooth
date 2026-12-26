@@ -194,9 +194,16 @@ impl Motion {
     pub fn swallow(&self) -> Duration {
         self.time(260.0)
     }
-    /// The pill gathers itself and drops over the edge.
+    /// The pill contracting to a ball; `gathered` is when it is one.
+    pub fn gather(&self) -> Option<Spring> {
+        self.spring(19.0, 1.0)
+    }
+    pub fn gathered(&self) -> Duration {
+        self.time(320.0)
+    }
+    /// The ball falls over the edge as a drop, or comes back up as one.
     pub fn plunge(&self) -> Duration {
-        self.time(240.0)
+        self.time(340.0)
     }
     /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {
