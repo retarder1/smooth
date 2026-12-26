@@ -214,6 +214,13 @@ impl Palette {
         self.tint = (self.tint.0.alpha(self.tint.0.a * left), self.tint.1.alpha(self.tint.1.a * left));
         self
     }
+    /// The same with glass that hides what is behind it.
+    pub fn dense(mut self) -> Self {
+        const DENSE: f32 = 0.96;
+        self.clear = 0.0;
+        self.tint = (self.tint.0.alpha(self.tint.0.a.max(DENSE)), self.tint.1.alpha(self.tint.1.a.max(DENSE)));
+        self
+    }
     /// How much of what lies under the colour is there. Blur goes only once the colour is mostly gone: until then
     /// it keeps text readable. A picture or a plain colour has to go from the start, or nothing would change.
     pub fn body(&self, blurred: bool) -> f32 {
@@ -234,6 +241,7 @@ mod tests {
         let p = |clear| Palette::new(true, rgb(0x336699), 0.62).clearer(clear);
         let seen = |x: f32| (p(x).tint.0.a * 100.0).round();
         assert_eq!((seen(0.0), seen(0.5), seen(1.0), seen(7.0)), (62.0, 34.0, 6.0, 6.0));
+        assert!(p(1.0).dense().tint.0.a > 0.9 && p(1.0).dense().body(true) == 1.0, "whatever was let through before");
         assert_eq!((p(0.0).body(true), p(0.4).body(true), p(1.0).body(true)), (1.0, 1.0, 0.0));
         assert_eq!((p(0.0).body(false), p(0.5).body(false), p(1.0).body(false)), (1.0, 0.5, 0.0));
     }

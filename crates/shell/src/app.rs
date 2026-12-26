@@ -1243,10 +1243,9 @@ impl App {
         }
         self.reserve();
     }
-    /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
+    /// Keep maximised windows off the bar.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
@@ -1340,16 +1339,24 @@ impl App {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
+        let mut behind = vec![];
         for s in self.screens.iter().filter(|s| !s.bare) {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
-                self.reached.push(s.m.id);
+            if self.st.wins.iter().any(reaches) {
+                behind.push(s.m.id);
+                if self.st.cfg.bar.hide == Hide::Covered {
+                    self.reached.push(s.m.id);
+                }
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
             if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
                 covered.push(s.m.id);
             }
+        }
+        let was = std::mem::replace(&mut self.st.behind, behind);
+        for s in self.screens.iter().filter(|s| was.contains(&s.m.id) != self.st.behind.contains(&s.m.id)) {
+            s.shade(&self.st, self.motion);
         }
         let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();

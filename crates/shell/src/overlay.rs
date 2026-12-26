@@ -2,7 +2,7 @@
 use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
-use crate::surface::{px, Cx, Place, Surface};
+use crate::surface::{px, tinted, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
@@ -271,6 +271,13 @@ impl Overlay {
         }
         self.target = None;
         Ok(())
+    }
+
+    /// A window came to lie behind the islands, or is no longer there.
+    pub fn shade(&self, st: &State, motion: Motion) {
+        for (_, s) in self.bar.iter().filter(|b| matches!(b.1.what, What::Island(_))) {
+            let _ = s.glass.shade(&self.style, &tinted(st, self.m.id, &s.what), motion.popover());
+        }
     }
 
     /// Keep maximised windows off the bar.

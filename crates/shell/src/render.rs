@@ -390,7 +390,7 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, what: &What, r: Rect, radius: f32) {
-    let pal = crate::surface::tinted(st, what);
+    let pal = crate::surface::tinted(st, 1, what);
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));

@@ -766,9 +766,11 @@ impl Page {
     }
 }
 
-/// The colours of the glass under `what`. Only the bar itself lets more through; whatever opens stays readable.
-pub fn tinted(st: &State, what: &What) -> Palette {
+/// The colours of the glass under `what` on a monitor. Only the bar itself lets more through, and only while there is
+/// no window behind it; whatever opens stays readable.
+pub fn tinted(st: &State, monitor: isize, what: &What) -> Palette {
     match what {
+        What::Island(_) if st.behind.contains(&monitor) => st.pal.dense(),
         What::Island(_) => st.pal.clearer(st.cfg.look.clear),
         _ => st.pal,
     }
@@ -793,7 +795,7 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        glass.style(style, &tinted(cx.st, what))?;
+        glass.style(style, &tinted(cx.st, cx.ctx.monitor, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -812,8 +814,8 @@ impl Surface {
             change = views::Change::Page;
         }
         // An island that opens turns into a panel, which is not see-through, and back again.
-        if cx.st.cfg.look.clear > 0.0 && matches!(self.what, What::Island(_)) != matches!(what, What::Island(_)) {
-            self.glass.style(style, &tinted(cx.st, what))?;
+        if matches!(self.what, What::Island(_)) != matches!(what, What::Island(_)) {
+            self.glass.shade(style, &tinted(cx.st, cx.ctx.monitor, what), cx.motion.popover())?;
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
@@ -858,7 +860,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &tinted(cx.st, &self.what))?;
+        self.glass.style(style, &tinted(cx.st, cx.ctx.monitor, &self.what))?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

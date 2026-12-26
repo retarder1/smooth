@@ -254,14 +254,32 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        let body = p.body(matches!(s.backdrop, Backdrop::Live));
-        self.backdrop.SetOpacity(body)?;
+        self.body(s, p, Duration::ZERO)?;
         self.shadow.SetBrush(&s.shadow)?;
-        // It is dark under the glass as well, which must not show when there is little left to hide it.
-        self.shadow.SetOpacity(body * body)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    fn body(&self, s: &GlassStyle, p: &Palette, time: Duration) -> Result<()> {
+        let body = p.body(matches!(s.backdrop, Backdrop::Live));
+        fade(&self.backdrop, None, body, time, Duration::ZERO)?;
+        // It is dark under the glass as well, which must not show when there is little left to hide it.
+        fade(&self.shadow, None, body * body, time, Duration::ZERO)
+    }
+    /// Let more or less through than before, but otherwise stay the same.
+    pub fn shade(&self, s: &GlassStyle, p: &Palette, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return self.style(s, p);
+        }
+        let stops = self.tint.Brush()?.cast::<CompositionGradientBrush>()?.ColorStops()?;
+        for (i, col) in [p.tint.0, p.tint.1].into_iter().enumerate() {
+            let a = self.gfx.compositor.CreateColorKeyFrameAnimation()?;
+            a.InsertKeyFrame(1.0, ui_color(col))?;
+            a.SetDuration(span(time))?;
+            stops.GetAt(i as u32)?.StartAnimation(h!("Color"), &a)?;
+        }
+        self.body(s, p, time)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
