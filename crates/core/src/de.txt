@@ -535,5 +535,5 @@ The limit of a model is missing = Das Limit für Fable fehlt noch
 Open the limits in the Claude app, then search again = Klapp die Limits in der Claude-App auf und such dann neu
 Search again = Neu suchen
 Transparency = Durchsichtigkeit
-The bar, the pill and everything that opens = Leiste, Pille und alles, was aufgeht
+Only the bar and its pill, not what opens = Nur die Leiste mit der Pille, nicht die Fenster
 Transparency effects are switched off in Windows, so there is no blur behind the glass. = Transparenzeffekte sind in Windows ausgeschaltet, deshalb ist hinter dem Glas nichts weichgezeichnet.

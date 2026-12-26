@@ -159,7 +159,7 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
-    /// How much can be seen through the glass, 0–1.
+    /// How much can be seen through the glass of the bar, 0–1.
     pub clear: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,

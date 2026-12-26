@@ -519,5 +519,5 @@ The limit of a model is missing = Brakuje limitu modelu
 Open the limits in the Claude app, then search again = Rozwiń limity w aplikacji Claude i wyszukaj ponownie
 Search again = Szukaj ponownie
 Transparency = Przezroczystość
-The bar, the pill and everything that opens = Pasek, pigułka i wszystko, co się otwiera
+Only the bar and its pill, not what opens = Tylko pasek i pigułka, nie to, co się otwiera
 Transparency effects are switched off in Windows, so there is no blur behind the glass. = Efekty przezroczystości są wyłączone w Windows, więc tło za szkłem nie jest rozmyte.
