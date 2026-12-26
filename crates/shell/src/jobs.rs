@@ -55,6 +55,9 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    /// How far the connection to Claude Code is, and how it ended.
+    ClaudeStep(crate::claude::Step),
+    ClaudeSetUp(Result<(), String>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -364,6 +367,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
+    /// Whether Claude Code answered in the background; `None` when it is not to be asked.
+    pub claude: Option<bool>,
 }
 
 /// Where T3 Code keeps the state of its providers, one file for each.
@@ -394,7 +399,12 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![], claude: None };
+        if cfg.claude {
+            let (plan, answered) = crate::claude::plan();
+            all.extend(plan);
+            found.claude = Some(answered);
+        }
         if cfg.t3 {
             all.extend(t3);
         }

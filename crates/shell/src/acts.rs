@@ -376,6 +376,13 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::ClaudeBackground => {
+                if self.st.claude_step == crate::claude::Step::Idle {
+                    self.st.claude_step = crate::claude::Step::SigningIn;
+                    crate::claude::set_up(&self.link);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {

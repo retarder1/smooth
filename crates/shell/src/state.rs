@@ -214,6 +214,8 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    /// The same without a terminal.
+    ClaudeBackground,
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -420,6 +422,7 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub claude_step: crate::claude::Step,
     pub autostart: bool,
 }
 
@@ -500,6 +503,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            claude_step: Default::default(),
             autostart: false,
         }
     }

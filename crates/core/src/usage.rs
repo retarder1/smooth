@@ -158,6 +158,35 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// What `claude -p /usage --output-format stream-json` prints, one JSON object per line. One of them carries the report.
+pub fn claude_report(jsonl: &str, seen: i64) -> Option<Plan> {
+    jsonl.lines().filter(|l| l.contains("usage_report")).find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let rows = v.pointer("/usage_report/rate_limits/limits")?.as_array()?;
+        let row = |r: &Value| {
+            let text = |p: &str| r.pointer(p).and_then(Value::as_str).unwrap_or_default();
+            let kind = text("/kind");
+            let of = [text("/scope/model/display_name"), text("/scope/surface/display_name")].into_iter().find(|s| !s.is_empty());
+            let label = match (kind, of) {
+                (_, Some(of)) => of.to_string(),
+                ("session" | "weekly_all", None) => String::new(),
+                // A kind we have not heard of must not pass for the whole plan.
+                _ => crate::i18n::capital(&kind.replace('_', " ")),
+            };
+            let length = match text("/group") {
+                _ if kind == "session" => 5 * 3600,
+                _ if kind.starts_with("weekly") => 7 * DAY,
+                "session" => 5 * 3600,
+                "weekly" => 7 * DAY,
+                _ => 0,
+            };
+            Some(Window { label, used: num(r, &["percent"])?.clamp(0.0, 100.0) as f32, resets_at: r.get("resets_at").and_then(moment).unwrap_or(0), length })
+        };
+        let windows: Vec<_> = rows.iter().filter_map(row).collect();
+        (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+    })
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -261,6 +290,22 @@ mod tests {
         assert_eq!(p.windows, [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]);
         assert_eq!(claude(r#"{"rate_limits":{}}"#, 0), None);
         assert_eq!(claude("nope", 0), None);
+    }
+    #[test]
+    fn reads_the_report_of_claude() {
+        let line = r#"{"type":"assistant","usage_report":{"session":{},"rate_limits":{"limits":[
+            {"kind":"session","group":"session","percent":12,"resets_at":"1970-01-01T05:00:00.123456+00:00","severity":"normal","is_active":true},
+            {"kind":"weekly_all","group":"weekly","percent":40.5,"resets_at":null,"scope":null},
+            {"kind":"weekly_scoped","group":"weekly","percent":7,"resets_at":null,"scope":{"model":{"display_name":"Opus"},"surface":null}},
+            {"kind":"some_day","group":"","percent":1,"resets_at":null}]}}}"#
+            .replace('\n', "");
+        let p = claude_report(&format!("{{\"type\":\"system\"}}\n{line}\nnot json: usage_report"), 5).unwrap();
+        let labels: Vec<_> = p.windows.iter().map(|w| (w.label.as_str(), w.used, w.resets_at, w.length)).collect();
+        assert_eq!(labels, [("", 12.0, 18000, 18000), ("", 40.5, 0, 7 * DAY), ("Opus", 7.0, 0, 7 * DAY), ("Some day", 1.0, 0, 0)]);
+        assert_eq!((p.id.as_str(), p.seen), ("claude", 5), "the same account the status line tells about");
+        for none in [r#"{"usage_report":{"rate_limits":null}}"#, r#"{"usage_report":{"rate_limits":{"limits":[]}}}"#, r#"{"type":"result"}"#, ""] {
+            assert_eq!(claude_report(none, 0), None, "{none}");
+        }
     }
     #[test]
     fn reads_the_last_codex_line() {

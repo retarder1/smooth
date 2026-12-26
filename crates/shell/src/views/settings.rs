@@ -1,6 +1,7 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
+use crate::claude::Step;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
@@ -363,9 +364,19 @@ fn rows(l: &mut List, p: Page) {
                     l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
                 }
             }
+            match st.claude_step {
+                Step::Installing => drop(l.row("Claude", tr("Claude Code is being installed. This takes a minute or two"), 0.0)),
+                Step::SigningIn => drop(l.row("Claude", tr("Your browser opens. Sign in to Claude there"), 0.0)),
+                Step::Idle if !cfg.ai.claude => l.button("Claude", tr("Asks Claude Code in the background, and installs it if needed"), tr("Set up"), Act::ClaudeBackground),
+                Step::Idle if st.found.claude == Some(false) => {
+                    l.button("Claude", tr("Claude Code gave no numbers. Perhaps you have to sign in again"), tr("Set up"), Act::ClaudeBackground);
+                    l.toggle(tr("Ask Claude Code"), "", true, |c| c.ai.claude ^= true);
+                }
+                Step::Idle => l.toggle("Claude", tr("Asks Claude Code every five minutes, without a terminal"), true, |c| c.ai.claude ^= true),
+            }
             if st.claude_ready {
                 l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
-            } else {
+            } else if !cfg.ai.claude {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);

@@ -1018,6 +1018,22 @@ impl App {
                 }
                 self.limits();
             }
+            Msg::ClaudeStep(s) => {
+                st.claude_step = s;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::ClaudeSetUp(done) => {
+                st.claude_step = Default::default();
+                self.dirty |= topic::VIEW;
+                match done {
+                    Ok(()) => {
+                        self.set(|c| c.ai.claude = true);
+                        self.later(Tick::Limits, 0);
+                        self.say("Claude", tr("Connected. The limits appear in a moment."));
+                    }
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+            }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
