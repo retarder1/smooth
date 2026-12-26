@@ -186,13 +186,17 @@ impl Motion {
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
     }
-    /// Going back over it.
-    pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
-    }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
         self.time((far / 8.0).clamp(0.0, 120.0))
+    }
+    /// Being drawn into the pill, faster and faster.
+    pub fn swallow(&self) -> Duration {
+        self.time(260.0)
+    }
+    /// The pill gathers itself and drops over the edge.
+    pub fn plunge(&self) -> Duration {
+        self.time(240.0)
     }
     /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {

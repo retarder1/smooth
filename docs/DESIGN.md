@@ -170,6 +170,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
+- The islands leave through the pill: it draws them in, the closest first, swells a little and drops over the edge. Coming back is the reverse.
+  A window counts as in the way only where the islands are, not beside them.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about

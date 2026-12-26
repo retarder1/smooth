@@ -1412,8 +1412,7 @@ impl App {
                 news: !bare && (pointed || shot || self.news(full)),
             });
             if s.side != side {
-                let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                self.screens[n].step_aside(&self.st, self.motion, side);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -1442,11 +1441,6 @@ impl App {
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
         (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
-    }
-    /// Where along the bar the pointer is, if it is on that screen.
-    fn along(&self, s: &Overlay) -> Option<f32> {
-        let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))

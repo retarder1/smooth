@@ -282,12 +282,15 @@ impl Overlay {
         let height = (layout::STRIP * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
     }
-    /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
+    /// The part of the monitor the islands need, down to the edge: `left, top, right, bottom`. What is beside them
+    /// does not get in their way.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
         let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
+        let (left, right) = self.bar.iter().fold((f32::MAX, 0.0f32), |a, b| (a.0.min(b.1.rect.x), a.1.max(b.1.rect.right())));
+        let (l, r) = if left < right { (m.x + (left * self.scale) as i32, m.x + (right * self.scale) as i32) } else { (m.x, m.x + m.w) };
         match st.cfg.bar.edge {
-            Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
-            Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
+            Edge::Bottom => (l, m.y + m.h - h, r, m.y + m.h),
+            Edge::Top => (l, m.y, r, m.y + h),
         }
     }
     pub fn forget_strip(&mut self) {
@@ -379,7 +382,7 @@ impl Overlay {
         }
 
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -645,41 +648,55 @@ impl Overlay {
         self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
     }
 
-    /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
-    /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
-    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
+    /// Send islands away (`false`) or bring them back (`true`). The pill draws the others in and drops over the edge
+    /// with them; on the way back it comes up first and lets them out. Returns how long the last one is on its way.
+    fn carry(&self, st: &State, motion: Motion, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let x = from.unwrap_or(self.ctx.w / 2.0);
         let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
-        // The pill alone comes out from below itself.
-        let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
+        let pill = self.island(Island::Pill);
+        let mid = pill.map_or(self.ctx.w / 2.0, |r| r.cx());
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
-        let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
-        let mut longest = Duration::ZERO;
-        for (i, s, c, on) in list {
-            let f = far(s.rect);
-            // Gathered under the pointer, from where they spread out.
-            let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
-            let _ = if on {
-                let after = motion.wave(f - first);
-                if i == Island::Apps {
-                    let _ = s.page.emerge(&cx, x - s.rect.x, after);
+        // The others vanish behind the pill.
+        if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == Island::Pill) {
+            if let Ok(all) = self.bars.Children() {
+                let _ = all.Remove(&c.visual).and_then(|_| all.InsertAtTop(&c.visual));
+            }
+        }
+        // Between the pill and an island: what is closest is drawn in first, and let out first.
+        let far = |r: Rect| pill.map_or(0.0, |p| (r.x - p.right()).max(p.x - r.right()).max(0.0));
+        let rises = list.iter().any(|l| l.0 == Island::Pill && l.3);
+        let mut inside = Duration::ZERO;
+        for (i, s, c, on) in list.iter().filter(|l| l.0 != Island::Pill) {
+            let there = Away { x: (mid - s.rect.cx()) * self.scale, y: 0.0, scale: 0.2 };
+            let wave = motion.wave(far(s.rect) * 0.6);
+            let _ = if *on {
+                let after = if rises { motion.popover() + wave } else { wave };
+                if *i == Island::Apps {
+                    let _ = s.page.emerge(&cx, mid - s.rect.x, after);
                 }
-                // What grows from less swings further, so the place of the pointer stands out.
-                let near = (1.0 - f / 600.0).max(0.0);
-                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+                c.enter(there, motion.emerge(0.0), after, motion.content_out())
             } else {
-                // The furthest go first, the last one is where the pointer was.
-                let after = motion.wave((last - f) * 0.4);
-                longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                inside = inside.max(wave + motion.swallow());
+                c.swallowed(there, wave, motion.swallow())
             };
         }
-        longest + motion.popover()
+        let mut longest = inside;
+        for (_, _, c, on) in list.iter().filter(|l| l.0 == Island::Pill) {
+            let there = Away { x: 0.0, y: dy, scale: 0.6 };
+            let _ = if *on {
+                c.enter(there, motion.emerge(0.5), Duration::ZERO, motion.content_out())
+            } else {
+                // It swells while the last ones arrive.
+                let after = inside.mul_f32(0.8);
+                longest = longest.max(after + motion.plunge());
+                c.plunge(there, after, motion.plunge())
+            };
+        }
+        longest
     }
 
-    /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
-    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
+    /// Step aside, or come back.
+    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side) {
         let was = std::mem::replace(&mut self.side, side);
         if was == side {
             return;
@@ -689,7 +706,7 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let time = self.carry(st, motion, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));

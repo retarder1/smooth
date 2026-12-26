@@ -58,6 +58,46 @@ impl Carrier {
         scale(&self.visual, None, to.scale, on, after)?;
         fade(&self.visual, None, 0.0, time, after)
     }
+    /// Be drawn there, slowly at first, and vanish only on arrival.
+    pub fn swallowed(&self, to: Away, after: Duration, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return self.leave(to, None, after, time);
+        }
+        self.gone.set(Some(Instant::now() + after + time));
+        self.through(h!("Offset.X"), &[(1.0, to.x)], after, time)?;
+        self.through(h!("Offset.Y"), &[(1.0, to.y)], after, time)?;
+        self.through(h!("Scale.X"), &[(1.0, to.scale)], after, time)?;
+        self.through(h!("Scale.Y"), &[(1.0, to.scale)], after, time)?;
+        fade(&self.visual, None, 0.0, time.mul_f32(0.3), after + time.mul_f32(0.7))
+    }
+    /// Swell a little, rise against the way to go, and then drop there.
+    pub fn plunge(&self, to: Away, after: Duration, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return self.leave(to, None, after, time);
+        }
+        self.gone.set(Some(Instant::now() + after + time));
+        self.through(h!("Offset.X"), &[(1.0, to.x)], after, time)?;
+        self.through(h!("Offset.Y"), &[(0.4, to.y * -0.07), (1.0, to.y)], after, time)?;
+        self.through(h!("Scale.X"), &[(0.4, 1.09), (1.0, to.scale)], after, time)?;
+        self.through(h!("Scale.Y"), &[(0.4, 1.09), (1.0, to.scale)], after, time)?;
+        fade(&self.visual, None, 0.0, time.mul_f32(0.3), after + time.mul_f32(0.7))
+    }
+    /// From where it is through these values. The last stretch gets faster and faster.
+    fn through(&self, name: &HSTRING, keys: &[(f32, f32)], after: Duration, time: Duration) -> Result<()> {
+        let c = self.visual.Compositor()?;
+        let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.3, Y: 0.0 }, Vector2 { X: 0.4, Y: 1.0 })?;
+        let pulled = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.9, Y: 0.5 })?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for (t, v) in keys {
+            a.InsertKeyFrameWithEasingFunction(*t, *v, if *t < 1.0 { &soft } else { &pulled })?;
+        }
+        a.SetDuration(span(time))?;
+        if !after.is_zero() {
+            a.SetDelayTime(span(after))?;
+            a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        }
+        self.visual.StartAnimation(name, &a)
+    }
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
