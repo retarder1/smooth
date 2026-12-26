@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod claude;
 mod clips;
 mod drop;
 mod guard;
@@ -86,13 +87,24 @@ fn main() {
     }
 }
 
+/// Whether that process runs from another file than this one.
+fn other_file(pid: u32) -> bool {
+    let own = util::process_path(std::process::id()).map(|p| p.to_lowercase());
+    util::process_path(pid).map(|p| p.to_lowercase()).is_some_and(|p| Some(p) != own)
+}
+
 fn run(trial: bool) {
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
+            // Another build of the program was started on purpose, so it takes over.
+            Some(pid) if other_file(pid) => {
+                win::call(win::Call::Quit);
+                guard::ended(pid, Duration::from_secs(10));
+            }
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
-            _ if since.elapsed() > Duration::from_secs(5) => return,
+            _ if since.elapsed() > Duration::from_secs(12) => return,
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }

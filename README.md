@@ -153,7 +153,7 @@ else talks to the network only once you switch it on:
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
 a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
-status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
+status line of Claude Code, which you can connect in the settings, or from what the Claude app shows in its window; Smooth never signs in anywhere for them. The pictures of
 people in notifications come from the list of notifications Windows keeps.
 
 ## Limits from anywhere

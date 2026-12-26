@@ -1,6 +1,7 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
+use crate::claude::Step;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
@@ -357,6 +358,15 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Ai => {
             l.section(tr("Where the numbers come from"));
+            match st.claude_step {
+                Step::Looking => drop(l.row("Claude", tr("Looking for your limits in the Claude app…"), 0.0)),
+                Step::Waiting => drop(l.row("Claude", tr("Now open the limits in the Claude app and leave them open"), 0.0)),
+                Step::Idle if cfg.ai.claude => l.toggle("Claude", tr("Connected: reads the limits the Claude app shows"), true, |c| c.ai.claude ^= true),
+                Step::Idle => l.button("Claude", tr("Reads the limits the Claude app shows on this PC"), tr("Connect"), Act::ClaudeApp),
+            }
+            if let (Some(t), Step::Idle) = (&st.claude_trouble, st.claude_step) {
+                l.button(t.why, tr("The details help to find out why"), tr("Copy"), Act::Copy(t.details.clone()));
+            }
             match st.found.t3 {
                 Some(n) => {
                     let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
@@ -368,7 +378,7 @@ fn rows(l: &mut List, p: Page) {
             }
             if st.claude_ready {
                 l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
-            } else {
+            } else if st.claude_here {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);

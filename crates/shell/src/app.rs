@@ -246,6 +246,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.claude_here = crate::install::claude_here();
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
@@ -1021,6 +1022,32 @@ impl App {
                 }
                 self.limits();
             }
+            Msg::ClaudeStep(s) => {
+                st.claude_step = s;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::ClaudeFound(done) => {
+                st.claude_step = Default::default();
+                self.dirty |= topic::VIEW;
+                match done {
+                    Ok(()) => {
+                        // As in the app: what is used fills up.
+                        self.set(|c| {
+                            c.ai.claude = true;
+                            c.ai.count = smooth_core::config::Count::Used;
+                            if !c.bar.order.contains(&Island::Ai) {
+                                c.bar.order.push(Island::Ai);
+                            }
+                        });
+                        self.later(Tick::Limits, 0);
+                        self.say("Claude", tr("Connected. Your limits are on the bar now"));
+                    }
+                    Err(t) => {
+                        self.say("Claude", t.why);
+                        self.st.claude_trouble = Some(t);
+                    }
+                }
+            }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -1590,6 +1617,7 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.claude_here = crate::install::claude_here();
             }
             _ => {}
         }

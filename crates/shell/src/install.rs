@@ -190,6 +190,10 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
+/// Whether Claude Code has been used on this PC.
+pub fn claude_here() -> bool {
+    claude_settings().parent().is_some_and(|d| d.is_dir())
+}
 pub fn claude_ready() -> bool {
     read_settings().is_ok_and(|m| line_of(&m).is_some_and(|c| c.contains(FLAG)))
 }

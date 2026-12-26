@@ -214,6 +214,8 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    /// Read the limits from the Claude app.
+    ClaudeApp,
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -420,6 +422,9 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub claude_here: bool,
+    pub claude_step: crate::claude::Step,
+    pub claude_trouble: Option<crate::claude::Trouble>,
     pub autostart: bool,
 }
 
@@ -500,6 +505,9 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            claude_here: false,
+            claude_step: Default::default(),
+            claude_trouble: None,
             autostart: false,
         }
     }

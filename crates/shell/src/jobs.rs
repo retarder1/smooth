@@ -55,6 +55,9 @@ pub enum Msg {
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    /// How far the connection to the Claude app is, and how it ended.
+    ClaudeStep(crate::claude::Step),
+    ClaudeFound(Result<(), crate::claude::Trouble>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -395,6 +398,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
         let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        if cfg.claude {
+            all.extend(crate::claude::plan());
+        }
         if cfg.t3 {
             all.extend(t3);
         }

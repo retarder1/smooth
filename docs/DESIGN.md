@@ -205,6 +205,10 @@ Plan limits are read, never asked for. `core/usage.rs` turns each source into th
 line, and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
 account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
 
+The Claude app is read from its window: `platform/claude_app.rs` asks for the tree of texts it has ready for screen readers, `core/panel.rs`
+finds the limits in it and must not mistake a conversation about limits for them. Every five minutes the panel is folded out for a moment,
+never while the user is in the app. This is off until somebody presses "Connect". No file and no login of the app is touched.
+
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
@@ -263,6 +267,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
+| `claude-app.json` | the last limits seen in the Claude app |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
