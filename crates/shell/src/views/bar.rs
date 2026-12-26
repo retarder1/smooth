@@ -93,7 +93,12 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let shown = |w: &smooth_core::usage::Window| percent(st.cfg.ai.shown(w.used / 100.0));
+            let one = |(p, w): (&smooth_core::usage::Plan, _)| match p.pair(utc(st)) {
+                Some([whole, model]) => format!("{} {}, {} {}", p.name, shown(&whole), model.label, shown(&model)),
+                None => format!("{} {}", p.name, shown(&w)),
+            };
+            let all: Vec<_> = on_bar(st).map(one).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -369,30 +374,55 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
+            // The week outside, one model inside.
+            let pair = |ui: &mut Ui, r: Rect, both: &[smooth_core::usage::Window; 2]| {
+                for (w, radius, calm) in [(&both[0], 10.4, c.accent), (&both[1], 6.0, c.text)] {
+                    let v = w.used / 100.0;
+                    ui.p.ring(r.cx(), r.cy(), radius, 2.8, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { calm }, load_track(&c, v));
+                }
+            };
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
-                // One small thing, quiet until a limit is nearly used up. The rest is a click away.
+                // Small things, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
-                f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
-                    }
-                });
+                let (pairs, single): (Vec<_>, Vec<_>) = on_bar(st).partition(|(p, _)| p.pair(utc(st)).is_some());
+                for both in pairs.iter().filter_map(|(p, _)| p.pair(utc(st))) {
+                    f.gap(if any { 8.0 } else { 0.0 });
+                    any = true;
+                    f.add(24.0, |ui, r| pair(ui, r, &both));
+                }
+                if !single.is_empty() {
+                    f.gap(if any { 8.0 } else { 0.0 });
+                    f.add(24.0, |ui, r| {
+                        for (i, (_, w)) in single.iter().take(3).enumerate() {
+                            let v = w.used / 100.0;
+                            ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        }
+                    });
+                }
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
             for (p, w) in on_bar(st) {
+                let both = p.pair(utc(st));
+                let w = both.as_ref().map_or(w, |b| b[0].clone());
                 let v = w.used / 100.0;
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                match &both {
+                    Some(b) => f.add(24.0, |ui, r| pair(ui, r, b)),
+                    None => f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v))),
+                }
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
                 f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                if let Some([_, model]) = &both {
+                    f.gap(6.0);
+                    f.sized(&percent(cfg.shown(model.used / 100.0)), "88%", 13.0, 600, c.dim);
+                }
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

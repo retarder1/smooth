@@ -71,6 +71,13 @@ impl Window {
 }
 
 impl Plan {
+    /// The week as a whole and the week of one model, for a plan that limits both: two numbers that belong together.
+    pub fn pair(&self, now: i64) -> Option<[Window; 2]> {
+        let mut weeks = self.windows.iter().filter(|w| (2..=10).contains(&(w.length / DAY)));
+        let whole = weeks.clone().find(|w| w.label.is_empty())?;
+        let model = weeks.find(|w| !w.label.is_empty())?;
+        Some([whole.current(now), model.current(now)])
+    }
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
@@ -311,6 +318,17 @@ mod tests {
         assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
         cfg.accounts = [("a".to_string(), Seat::Hidden), ("a2".to_string(), Seat::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Seat::Hidden, Seat::Bar]);
+    }
+    #[test]
+    fn a_week_and_a_model_belong_together() {
+        let named = |label: &str, used, length| Window { label: label.into(), ..win(used, 50, length) };
+        let plan = |windows| Plan { windows, ..Default::default() };
+        let p = plan(vec![win(9.0, 50, 18000), named("Fable", 6.0, 7 * DAY), win(16.0, 50, 7 * DAY)]);
+        let used = |now| p.pair(now).unwrap().map(|w| (w.label, w.used));
+        assert_eq!(used(0), [("".to_string(), 16.0), ("Fable".to_string(), 6.0)]);
+        assert_eq!(used(50).map(|w| w.1), [0.0, 0.0], "both start over");
+        assert_eq!(plan(vec![win(9.0, 50, 18000), win(16.0, 50, 7 * DAY)]).pair(0), None);
+        assert_eq!(plan(vec![named("Fable", 6.0, 7 * DAY)]).pair(0), None);
     }
     #[test]
     fn predicts() {
