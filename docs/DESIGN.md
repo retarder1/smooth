@@ -178,7 +178,7 @@ reaches it), whether the pointer called it back, whether something of it is open
   unseen while the mouse turns the view.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
-- While a window lies behind the islands their glass hides it, however clear it is set to be: text on top of text cannot be read.
+- The glass of an island with a window behind it hides that window, however clear it is set to be: text on top of text cannot be read.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 

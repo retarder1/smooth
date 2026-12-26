@@ -1342,12 +1342,14 @@ impl App {
         let mut behind = vec![];
         for s in self.screens.iter().filter(|s| !s.bare) {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.wins.iter().any(reaches) {
-                behind.push(s.m.id);
-                if self.st.cfg.bar.hide == Hide::Covered {
-                    self.reached.push(s.m.id);
-                }
+            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+                self.reached.push(s.m.id);
             }
+            let under = |at| self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, at));
+            behind.extend(s.spots().filter(|(_, at)| under(*at)).map(|(i, _)| (s.m.id, i)));
+            // An open panel turns back into its island, which should not be see-through for a moment.
+            let open = |i| s.surface(Slot::Bar(i)).is_some_and(|x| !matches!(x.what, What::Island(_)));
+            behind.extend(self.st.behind.iter().filter(|b| b.0 == s.m.id && open(b.1)));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
             if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
@@ -1355,8 +1357,8 @@ impl App {
             }
         }
         let was = std::mem::replace(&mut self.st.behind, behind);
-        for s in self.screens.iter().filter(|s| was.contains(&s.m.id) != self.st.behind.contains(&s.m.id)) {
-            s.shade(&self.st, self.motion);
+        for s in &self.screens {
+            s.shade(&self.st, self.motion, &was);
         }
         let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();

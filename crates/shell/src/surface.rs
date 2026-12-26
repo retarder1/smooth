@@ -766,11 +766,11 @@ impl Page {
     }
 }
 
-/// The colours of the glass under `what` on a monitor. Only the bar itself lets more through, and only while there is
-/// no window behind it; whatever opens stays readable.
+/// The colours of the glass under `what` on a monitor. Only the islands let more through, and each only while
+/// there is no window behind it; whatever opens stays readable.
 pub fn tinted(st: &State, monitor: isize, what: &What) -> Palette {
     match what {
-        What::Island(_) if st.behind.contains(&monitor) => st.pal.dense(),
+        What::Island(i) if st.behind.contains(&(monitor, *i)) => st.pal.dense(),
         What::Island(_) => st.pal.clearer(st.cfg.look.clear),
         _ => st.pal,
     }

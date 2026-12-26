@@ -339,8 +339,8 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
-    /// The monitors where a window lies behind the islands.
-    pub behind: Vec<isize>,
+    /// The islands a window lies behind, each with its monitor.
+    pub behind: Vec<(isize, Island)>,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.

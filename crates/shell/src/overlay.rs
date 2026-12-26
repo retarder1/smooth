@@ -273,9 +273,17 @@ impl Overlay {
         Ok(())
     }
 
-    /// A window came to lie behind the islands, or is no longer there.
-    pub fn shade(&self, st: &State, motion: Motion) {
-        for (_, s) in self.bar.iter().filter(|b| matches!(b.1.what, What::Island(_))) {
+    /// Where the islands are on the desktop: `left, top, right, bottom`. One that has turned into a panel is not among them.
+    pub fn spots(&self) -> impl Iterator<Item = (Island, (i32, i32, i32, i32))> + '_ {
+        self.bar.iter().filter(|b| matches!(b.1.what, What::Island(_))).map(|(i, s)| {
+            let r = px(s.rect, self.scale).offset(self.m.x as f32, self.m.y as f32);
+            (*i, (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32))
+        })
+    }
+    /// A window came to lie behind some islands, or is no longer there. `was`: those it was behind before.
+    pub fn shade(&self, st: &State, motion: Motion, was: &[(isize, Island)]) {
+        let changed = |i: Island| was.contains(&(self.m.id, i)) != st.behind.contains(&(self.m.id, i));
+        for (_, s) in self.bar.iter().filter(|b| matches!(b.1.what, What::Island(_)) && changed(b.0)) {
             let _ = s.glass.shade(&self.style, &tinted(st, self.m.id, &s.what), motion.popover());
         }
     }
