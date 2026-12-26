@@ -1030,7 +1030,8 @@ impl App {
                 st.claude_step = Default::default();
                 self.dirty |= topic::VIEW;
                 match done {
-                    Ok(()) => {
+                    Ok(missing) => {
+                        st.claude_trouble = missing;
                         // As in the app: what is used fills up.
                         self.set(|c| {
                             c.ai.claude = true;

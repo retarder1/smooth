@@ -265,6 +265,11 @@ fn plans(st: &State) -> impl Iterator<Item = &Plan> {
 const HEAD: f32 = 30.0;
 const LIMIT: f32 = 44.0;
 const LINE: f32 = 20.0;
+const AHEAD: f32 = 40.0;
+/// How much of a week will be used at its end, in per cent. Shorter limits come and go too fast for that.
+fn week_end(w: &Window, now: i64) -> Option<f32> {
+    w.current(now).at_end(now).filter(|_| (2..=10).contains(&(w.length / DAY)))
+}
 /// The worst that is about to happen to an account.
 fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
@@ -272,7 +277,8 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
+    let ahead = p.windows.iter().filter(|w| week_end(w, now).is_some()).count();
+    26.0 + HEAD + p.windows.len() as f32 * LIMIT + ahead as f32 * AHEAD + lines as f32 * LINE + 10.0
 }
 fn plans_height(st: &State) -> f32 {
     plans(st).map(|p| plan_height(p, utc(st))).sum()
@@ -344,6 +350,20 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         if let Some(g) = w.gone(now) {
             let x = bar.x + bar.w * st.cfg.ai.shown(g);
             ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
+        }
+        // The same week, thought through to its end: what is used, and paler what is still to come.
+        if let Some(end) = week_end(&w, now) {
+            let end = end / 100.0;
+            let mut l = q.cut_top(AHEAD);
+            let mut t = l.cut_top(18.0);
+            let much = if end > 9.99 { ">999%".into() } else { format!("{:.0}%", end * 100.0) };
+            ui.right(&much, t.cut_right(48.0), 12.5, 600, if end > 0.8 { load_color(&c, end) } else { c.text });
+            ui.text(tr("At this pace by the end of the week"), t, 12.0, 400, c.dim);
+            let bar = rect(l.x, l.y + 4.0, l.w, 7.0);
+            let part = |v: f32| rect(bar.x, bar.y, (bar.w * v.clamp(0.0, 1.0)).max(7.0), 7.0);
+            ui.p.fill(bar, 3.5, load_track(&c, end));
+            ui.p.fill(part(end), 3.5, load_color(&c, end).alpha(0.45));
+            ui.p.fill(part(v), 3.5, load_color(&c, end));
         }
     }
     if let Some(t) = trouble(p, now) {

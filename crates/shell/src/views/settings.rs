@@ -326,7 +326,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             if cfg.general.alt_tab {
-                l.toggle(tr("Alt+Tab per screen"), tr("Only the windows of the screen the pointer is on"), cfg.general.alt_tab_own, |c| c.general.alt_tab_own ^= true);
+                l.toggle(tr("Alt+Tab per screen"), tr("Only the windows of the screen the pointer is on"), cfg.general.alt_tab_screen, |c| c.general.alt_tab_screen ^= true);
             }
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
@@ -363,6 +363,10 @@ fn rows(l: &mut List, p: Page) {
                 Step::Waiting => drop(l.row("Claude", tr("Now open the limits in the Claude app and leave them open"), 0.0)),
                 Step::Idle if cfg.ai.claude => l.toggle("Claude", tr("Connected: reads the limits the Claude app shows"), true, |c| c.ai.claude ^= true),
                 Step::Idle => l.button("Claude", tr("Reads the limits the Claude app shows on this PC"), tr("Connect"), Act::ClaudeApp),
+            }
+            let lacking = st.accounts.iter().any(|p| p.id == "claude" && p.pair(utc(st)).is_none());
+            if cfg.ai.claude && lacking && st.claude_step == Step::Idle {
+                l.button(tr("The limit of a model is missing"), tr("Open the limits in the Claude app, then search again"), tr("Search again"), Act::ClaudeApp);
             }
             if let (Some(t), Step::Idle) = (&st.claude_trouble, st.claude_step) {
                 l.button(t.why, tr("The details help to find out why"), tr("Copy"), Act::Copy(t.details.clone()));

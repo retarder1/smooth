@@ -1000,7 +1000,7 @@ impl App {
                 if self.st.switch.is_empty() {
                     self.windows();
                     self.switch_on = self.pointed();
-                    let own = self.st.cfg.general.alt_tab_own.then_some(self.switch_on);
+                    let own = self.st.cfg.general.alt_tab_screen.then_some(self.switch_on);
                     (self.switch_all, self.st.selected) = to_switch(&self.st.wins, own, wins::foreground(), back);
                     self.st.switch = self.switch_all.clone();
                     self.st.drafts.remove(&Field::Filter);

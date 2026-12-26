@@ -47,16 +47,24 @@ fn kept() -> Option<Plan> {
     Some(Plan { id: "claude".into(), ..p })
 }
 
+/// The better of two readings: the one that knows about a model too, else the newer one.
+fn better(a: Option<Plan>, b: Option<Plan>) -> Option<Plan> {
+    if a.as_ref().is_some_and(panel::whole) || b.is_none() {
+        a
+    } else {
+        b
+    }
+}
 /// What the app shows right now.
 fn shown(app: &App) -> Option<Plan> {
-    windows().iter().find_map(|w| panel::plan(&app.read(*w), now(), local_now()))
+    windows().iter().fold(None, |best, w| better(best, panel::plan(&app.read(*w), now(), local_now())))
 }
 fn folded_out(app: &App) -> Option<Plan> {
     let mut found = None;
     for w in windows() {
         if app.unfold(w, |nodes| {
-            found = panel::plan(nodes, now(), local_now());
-            found.is_some()
+            found = better(found.take(), panel::plan(nodes, now(), local_now()));
+            found.as_ref().is_some_and(panel::whole)
         }) {
             break;
         }
@@ -71,14 +79,13 @@ pub fn plan() -> Option<Plan> {
         if let Ok(app) = App::new() {
             let due = LOOKED.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(290));
             let away = !all.contains(&wins::foreground());
-            let found = shown(&app).or_else(|| {
-                if !due || !away {
-                    return None;
-                }
+            let mut found = shown(&app);
+            if due && away && !found.as_ref().is_some_and(panel::whole) {
                 *LOOKED.lock().unwrap() = Some(Instant::now());
-                folded_out(&app)
-            });
+                found = better(folded_out(&app), found);
+            }
             if let Some(p) = found {
+                let p = panel::fill(p, kept().as_ref(), now());
                 keep(&p);
                 return Some(p);
             }
@@ -95,14 +102,15 @@ pub fn connect(link: &Link) {
     let link = link.clone();
     thread("claude", move || {
         let done = look(&link);
-        if let Ok(p) = &done {
-            keep(p);
+        if let Ok((p, _)) = &done {
+            keep(&panel::fill(p.clone(), kept().as_ref(), now()));
         }
         CONNECTING.store(false, SeqCst);
-        link.send(Msg::ClaudeFound(done.map(drop)));
+        link.send(Msg::ClaudeFound(done.map(|d| d.1)));
     });
 }
-fn look(link: &Link) -> Result<Plan, Trouble> {
+/// The limits, and what to look into when the one of a model is missing.
+fn look(link: &Link) -> Result<(Plan, Option<Trouble>), Trouble> {
     let _one = BUSY.lock().unwrap();
     let since = Instant::now();
     let trouble = |why, details| Trouble { why, details };
@@ -111,15 +119,15 @@ fn look(link: &Link) -> Result<Plan, Trouble> {
     }
     let app = App::new().map_err(|e| trouble(tr("Windows does not let Smooth read the Claude app"), e.to_string()))?;
     let mut turns = 0;
+    let mut best = None;
     // The app has its texts ready only some time after somebody has asked for the first time.
-    while since.elapsed() < Duration::from_secs(90) {
-        if let Some(p) = shown(&app) {
-            return Ok(p);
+    while since.elapsed() < Duration::from_secs(if best.is_some() { 40 } else { 90 }) {
+        best = better(shown(&app), best);
+        if (turns == 2 || turns == 5) && !best.as_ref().is_some_and(panel::whole) {
+            best = better(folded_out(&app), best);
         }
-        if turns == 2 || turns == 5 {
-            if let Some(p) = folded_out(&app) {
-                return Ok(p);
-            }
+        if let Some(p) = best.take_if(|p| panel::whole(p)) {
+            return Ok((p, None));
         }
         if turns == 5 {
             link.send(Msg::ClaudeStep(Step::Waiting));
@@ -128,6 +136,9 @@ fn look(link: &Link) -> Result<Plan, Trouble> {
         std::thread::sleep(Duration::from_millis(700));
     }
     let nodes: Vec<_> = windows().iter().flat_map(|w| app.read(*w)).collect();
+    if let Some(p) = best {
+        return Ok((p, Some(trouble(tr("Only the limit for everything was found, none for a model"), panel::details(&nodes)))));
+    }
     let why = if nodes.len() < 40 { tr("The Claude app does not show its texts to other programs") } else { tr("No limits found in the Claude app") };
     Err(trouble(why, panel::details(&nodes)))
 }

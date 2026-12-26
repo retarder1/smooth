@@ -57,6 +57,11 @@ impl Window {
         let left = self.resets_at - now;
         (self.length > 0 && left > 0 && left <= self.length).then_some(1.0 - left as f32 / self.length as f32)
     }
+    /// How much will be used when it starts over, in per cent, if things go on like this. May be more than there is.
+    pub fn at_end(&self, now: i64) -> Option<f32> {
+        // The first moments of a window say little about the rest.
+        self.gone(now).filter(|g| *g > 0.05).map(|g| self.used / g)
+    }
     /// In how many seconds it will be used up, if things go on like this and that is before the reset.
     pub fn runs_out(&self, now: i64) -> Option<i64> {
         let left = self.resets_at - now;
@@ -334,6 +339,7 @@ mod tests {
     fn predicts() {
         let w = win(80.0, 18000, 18000);
         assert!(w.runs_out(9000).is_some_and(|s| (s - 2250).abs() < 3));
+        assert_eq!((w.at_end(9000), w.at_end(100), win(30.0, 0, 7 * DAY).at_end(5)), (Some(160.0), None, None));
         assert_eq!((w.current(18000).used, win(80.0, 0, 0).current(5).used), (0.0, 80.0));
         assert_eq!((w.gone(9000), w.gone(-1), w.gone(18000)), (Some(0.5), None, None));
         assert_eq!((win(30.0, 7 * DAY, 7 * DAY).runs_out(5 * DAY), win(9.0, 18000, 18000).runs_out(10), win(50.0, 0, 0).runs_out(5)), (None, None, None));

@@ -17,7 +17,9 @@ pub struct Node {
 
 /// A group of more parts than this is not the panel but the page around it.
 const GROUP: usize = 120;
+/// An explanation, or something somebody has written. A panel has a few of these at most.
 const LONG: usize = 90;
+const EXPLAINED: usize = 3;
 
 const MODELS: [&str; 4] = ["Fable", "Opus", "Sonnet", "Haiku"];
 
@@ -54,6 +56,9 @@ fn what(low: &str) -> Option<Of> {
 }
 /// Per cent used.
 fn percent(low: &str) -> Option<f32> {
+    if any(low, &["not used", "n't used", "nicht verwendet", "nicht genutzt", "nicht benutzt"]) {
+        return Some(0.0);
+    }
     let end = low.find('%')?;
     let before = low[..end].trim_end();
     let from = before.rfind(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
@@ -167,6 +172,7 @@ struct Row {
     of: Of,
     used: Option<f32>,
     until: Option<i64>,
+    bar: bool,
 }
 
 /// The limits in one group of nodes, if it is a panel of them.
@@ -176,7 +182,9 @@ fn rows(group: &[Node], local: i64) -> Vec<Row> {
     // The reset a heading gives for everything below it.
     let mut common = None;
     let (mut weekly, mut proof) = (false, false);
-    for n in group {
+    let long = |n: &Node| n.text.chars().count() > LONG;
+    let explained = group.iter().any(long);
+    for n in group.iter().filter(|n| !long(n)) {
         let low = n.text.to_lowercase();
         let reset = resets(&low);
         let mut of = what(&low);
@@ -193,7 +201,7 @@ fn rows(group: &[Node], local: i64) -> Vec<Row> {
                     Some(r) => common = r.until.or(common),
                     None => {}
                 }
-                now = Some(Row { of, used: None, until: None });
+                now = Some(Row { of, used: None, until: None, bar: false });
             }
         }
         let used = n.bar.map(|b| b * 100.0).or_else(|| percent(&low));
@@ -208,6 +216,7 @@ fn rows(group: &[Node], local: i64) -> Vec<Row> {
         if let (Some(r), Some(u)) = (&mut now, used) {
             proof |= n.bar.is_some();
             r.used = r.used.or(Some(u));
+            r.bar |= n.bar.is_some();
         }
     }
     out.extend(now.filter(|r| r.used.is_some()));
@@ -217,6 +226,10 @@ fn rows(group: &[Node], local: i64) -> Vec<Row> {
     }
     for r in &mut out {
         r.until = r.until.or(common);
+    }
+    // Next to long texts, which may be a conversation, each limit has to prove itself.
+    if explained {
+        out.retain(|r| r.bar || r.until.is_some());
     }
     let mut once: Vec<Row> = vec![];
     for r in out {
@@ -242,7 +255,7 @@ pub fn plan(nodes: &[Node], now: i64, local: i64) -> Option<Plan> {
             continue;
         }
         let group = &nodes[i..=i + inside];
-        if !group.iter().any(|n| n.bar.is_some() || n.text.contains('%')) || group.iter().any(|n| n.text.chars().count() > LONG) {
+        if !group.iter().any(|n| n.bar.is_some() || n.text.contains('%')) || group.iter().filter(|n| n.text.chars().count() > LONG).count() > EXPLAINED {
             continue;
         }
         let r = rows(group, local);
@@ -265,6 +278,22 @@ pub fn plan(nodes: &[Node], now: i64, local: i64) -> Option<Plan> {
     Some(Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows: best.into_iter().map(window).collect(), seen: now, spare: 0 })
 }
 
+/// Whether it tells about a single model too, not only about everything.
+pub fn whole(p: &Plan) -> bool {
+    p.windows.iter().any(|w| !w.label.is_empty())
+}
+/// A short glance may show less than the whole panel. What it leaves out stays as it was.
+pub fn fill(mut new: Plan, old: Option<&Plan>, now: i64) -> Plan {
+    for o in old.iter().flat_map(|p| &p.windows) {
+        match new.windows.iter_mut().find(|w| w.label == o.label && w.length == o.length) {
+            Some(w) if w.resets_at == 0 && o.resets_at > now => w.resets_at = o.resets_at,
+            Some(_) => {}
+            None => new.windows.push(o.clone()),
+        }
+    }
+    new
+}
+
 /// Whether this is likely what folds out the limits. Nothing that sells more of them.
 pub fn opener(n: &Node) -> bool {
     let low = n.text.to_lowercase();
@@ -278,7 +307,10 @@ pub fn details(nodes: &[Node]) -> String {
         n.bar.is_some() || n.text.chars().count() <= 60 && (low.contains('%') || opener(n) || resets(&low) || what(&low).is_some() || any(&low, &["usage", "nutzung", "limit"]))
     };
     let mut out = format!("{} nodes\n", nodes.len());
-    for n in nodes.iter().filter(about).take(80) {
+    // What stands right next to a number may be the name of its limit.
+    let near = |i: usize| nodes[i.saturating_sub(3)..(i + 4).min(nodes.len())].iter().any(|n| n.bar.is_some() || n.text.chars().count() <= 60 && n.text.contains('%'));
+    let part = |(i, n): &(usize, &Node)| about(n) || !n.text.is_empty() && n.text.chars().count() <= 40 && near(*i);
+    for (_, n) in nodes.iter().enumerate().filter(part).take(120) {
         let text: String = n.text.chars().take(60).collect();
         out += &format!("{} {:?}{}{}\n", n.depth, text, n.bar.map_or(String::new(), |b| format!(" bar {b:.2}")), if n.folds { " folds" } else { "" });
     }
@@ -382,6 +414,38 @@ window
         assert_eq!(found(s), [("".into(), 16.0, 4 * DAY, 168), ("Fable".into(), 6.0, 4 * DAY, 168)]);
     }
     #[test]
+    fn an_explanation_does_not_hide_the_rest() {
+        let long = "These limits apply to everything you do with Claude, in the app, on the web and in Claude Code, and start over each week.";
+        let s = format!(
+            "
+window
+ menu
+  row
+   Weekly, all models
+   16%
+   Resets Wed 1:00 PM
+  {long}
+  row
+   Fable
+   0% used
+   Resets Wed 1:00 PM
+  row
+   Opus
+   3%"
+        );
+        let wed = 4 * DAY + 8 * H;
+        assert_eq!(found(&s), [("".into(), 16.0, wed, 168), ("Fable".into(), 0.0, wed, 168), ("Opus".into(), 3.0, 0, 168)][..2]);
+    }
+    #[test]
+    fn a_glance_keeps_what_it_does_not_show() {
+        let w = |label: &str, used, resets_at| Window { label: label.into(), used, resets_at, length: 7 * DAY };
+        let p = |windows| Plan { windows, ..Default::default() };
+        let old = p(vec![w("", 10.0, 900), w("Fable", 6.0, 900)]);
+        let new = fill(p(vec![w("", 16.0, 0)]), Some(&old), 100);
+        assert_eq!(new.windows, [w("", 16.0, 900), w("Fable", 6.0, 900)]);
+        assert!(whole(&new) && !whole(&p(vec![w("", 1.0, 0)])));
+    }
+    #[test]
     fn is_not_taken_in_by_conversations() {
         for s in [
             "\n window\n  chat\n   Es kamen nur Wochenlimits\n   16 % insgesamt, 6 % für Fable",
@@ -397,7 +461,7 @@ window
         let n = |text: &str, folds| Node { text: text.into(), folds, ..Default::default() };
         assert!(opener(&n("Usage: 16%", true)) && opener(&n("Nutzung anzeigen", true)));
         assert!(!opener(&n("Usage: 16%", false)) && !opener(&n("Buy more usage", true)) && !opener(&n("Context usage", true)));
-        let d = details(&[n("My secret plan", false), n("Usage: 16%", true), n(&"100% ".repeat(40), false)]);
-        assert_eq!(d, "3 nodes\n0 \"Usage: 16%\" folds\n");
+        let d = details(&[n("My secret plan", false), n("", false), n("", false), n("Fable", false), n("Usage: 16%", true), n(&"100% ".repeat(40), false)]);
+        assert_eq!(d, "6 nodes\n0 \"Fable\"\n0 \"Usage: 16%\" folds\n");
     }
 }

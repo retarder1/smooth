@@ -57,7 +57,7 @@ pub enum Msg {
     Limits(Vec<Plan>, Found),
     /// How far the connection to the Claude app is, and how it ended.
     ClaudeStep(crate::claude::Step),
-    ClaudeFound(Result<(), crate::claude::Trouble>),
+    ClaudeFound(Result<Option<crate::claude::Trouble>, crate::claude::Trouble>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
